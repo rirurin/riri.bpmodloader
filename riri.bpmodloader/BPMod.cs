@@ -18,4 +18,6 @@ public class ModActor(string modId, ModActorFilename filename)
 
     public string GetObjectPath()
         => $"/Game/Mods/{modId}/{Filename}.{Filename}_C";
+
+    public string GetUObjectName() => $"{ModId}.ModActor";
 }

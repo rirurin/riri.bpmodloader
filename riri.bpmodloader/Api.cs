@@ -21,7 +21,6 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
     }
     
     private Dictionary<string, ModActor> ModActors = [];
-    private Dictionary<string, string> ModPathToId = [];
 
     public override void Load()
     {
@@ -59,7 +58,6 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
                 if (!Path.Exists(Path.Join(modFolder, $"{candidate}.uasset"))) continue;
                 var newModActor = new ModActor(modName, candidate);
                 ModActors.Add(modName, newModActor);
-                ModPathToId.Add(newModActor.GetObjectPath(), modName);
                 LinkBPModToReloadedMod(modConfig.ModId, modName);
                 Log.Information($"Added blueprint mod \"{modName}\"");
                 break;
@@ -69,7 +67,7 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
 
     private bool bCreatedActors;
 
-    private static string ModLoaderPath = "/Script/BPModLoader";
+    private const string ModLoaderPath = "/Script/BPModLoader";
     
     [StructLayout(LayoutKind.Sequential)]
     private struct UObject;
@@ -80,7 +78,7 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
     [StructLayout(LayoutKind.Explicit, Size = 0x28)]
     private struct UBPModLoaderLib;
 
-    public bool TryCreateBPModLoaderLibrary()
+    public unsafe bool TryCreateBPModLoaderLibrary()
     {
         if (!Context.UnrealClasses.CreatePackage(ModLoaderPath, out _))
         {
@@ -128,7 +126,7 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
                         Log.Error($"Could not load mod \"{modActor.ModId}\". Tried file path: \"{modActorPath}\"");
                         continue;
                     }
-                    var actor = Context.UnrealSpawning.SpawnActor($"{modActor.ModId}.ModActor", 
+                    var actor = Context.UnrealSpawning.SpawnActor(modActor.GetUObjectName(), 
                         Context.UnrealFactory.CreateUClass(modActorClass.Ptr), currWorld!);
                     Log.Information($"Created ModActor for {modActor.ModId} @ 0x{actor?.Ptr ?? nint.Zero:x}");
                 }
@@ -137,12 +135,13 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
     }
 
     [UFunction(PropertyFunction.Static)]
-    private void UsingModActor(IUObject ModActor)
+    private unsafe void UsingModActor(IUObject ModActor)
     {
-        var modPath = ModActor.GetPathName();
-        if (!ModPathToId.TryGetValue(modPath, out var modId) || ModActors.TryGetValue(modId, out var modActor))
+        var objName = ModActor.NamePrivate.ToString();
+        var keyName = objName.Length > 9 ? objName[..^9] : objName;
+        if (!ModActors.TryGetValue(keyName, out var modActor))
         {
-            Log.Error($"No mod exists associated with the asset at \"{modPath}\"");
+            Log.Error($"No mod actor exists with the name \"{objName}\"");
             return;
         }
         modActor!.ModActorListener?.Invoke(ModActor.Ptr);
