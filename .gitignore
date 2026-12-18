@@ -1,0 +1,14 @@
+bin/
+obj/
+/packages/
+riderModule.iml
+/_ReSharper.Caches/
+
+# Jetbrains IDE
+**/.idea/*
+*.sln.DotSettings.user
+
+P3R.CostumeFramework.Physics
+P3R.CostumeFramework.WeaponFramework
+p3rpc.femc.femccasualbag
+p3rpc.femc.femcweapons
