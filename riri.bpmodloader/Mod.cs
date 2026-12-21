@@ -37,7 +37,7 @@ public class Mod : ModBase, IExports
         var process = Process.GetCurrentProcess();
         if (process?.MainModule == null) throw new Exception($"[{_modConfig.ModName}] Process is null");
         if (_hooks == null) throw new Exception($"[{_modConfig.ModName}] Could not get controller for Reloaded hooks");
-        _runtime = new(new(_modConfig, _modLoader, _logger, _configuration, _owner));
+        _runtime = new(new(_modConfig, _modLoader, _logger, _configuration, _owner, _hooks));
     }
 
     #region Standard Overrides

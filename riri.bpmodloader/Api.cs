@@ -1,10 +1,12 @@
 ﻿using System.Runtime.InteropServices;
+using Reloaded.Hooks.Definitions;
 using Reloaded.Mod.Interfaces;
 using riri.bpmodloader.Interfaces;
 using riri.modutils.StateManagement;
 using RyoTune.Reloaded;
 using UE.Toolkit.Core.Types.Unreal.Common.FunctionDecl;
 using UE.Toolkit.Core.Types.Unreal.Factories.Interfaces;
+using UE.Toolkit.Core.Types.Unreal.UE5_4_4;
 
 namespace riri.bpmodloader;
 
@@ -34,6 +36,9 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
         Context.ModLoader!.RemoveController<IBPModLoader>();
     }
 
+    private string[] TryGetDirectories(string filePath)
+        => Path.Exists(filePath) ? Directory.GetDirectories(filePath) : [];
+
     public override void OnModLoading(IMod mod, IModConfig modConfig)
     {
         base.OnModLoading(mod, modConfig);
@@ -43,8 +48,8 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
             "UnrealEssentials"
         );
         if (!Path.Exists(essentialsFolder)) return;
-        var modFolders = Directory.GetDirectories(essentialsFolder).SelectMany(gameFolder =>
-            Directory.GetDirectories(Path.Join(gameFolder, "Content", "Mods"))).ToList();
+        var modFolders = TryGetDirectories(essentialsFolder).SelectMany(gameFolder =>
+            TryGetDirectories(Path.Join(gameFolder, "Content", "Mods"))).ToList();
         foreach (var modFolder in modFolders)
         {
             var modName = Path.GetFileName(modFolder);
@@ -77,6 +82,16 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
     
     [StructLayout(LayoutKind.Explicit, Size = 0x28)]
     private struct UBPModLoaderLib;
+    
+    private bool TryCreateBlueprintMethod<TType>(Delegate func)
+    {
+        if (!Context.UnrealClasses.AddBlueprintMethod<TType>(func))
+        {
+            Log.Error($"Could not create {typeof(TType).Name}::{func.Method.Name}");
+            return false;
+        }
+        return true;
+    }
 
     public unsafe bool TryCreateBPModLoaderLibrary()
     {
@@ -89,20 +104,25 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
             !Context.UnrealClasses.GetClassInfoFromClass<UBlueprintFunctionLibrary>(out var blueprintLib) ||
             !Context.UnrealClasses.GetClassInfoFromClass<UObject>(out var uobj))
         {
-            Log.Error("Could not retrieve the super/within classes for UBPModLoaderLib");
+            Log.Error($"Could not retrieve the super/within classes for {nameof(UBPModLoaderLib)}");
             return false;
         }
-        if (!Context.UnrealClasses.CreateClass<UBPModLoaderLib>(ModLoaderPath, _ => { },
-                blueprintLib!, uobj!, out _))
+        if (!Context.UnrealClasses.CreateClass<UBPModLoaderLib>(
+                ModLoaderPath, 
+                _ => { },
+                blueprintLib!, 
+                uobj!, 
+                out _))
         {
-            Log.Error("Could not create UBPModLoaderLib class");
+            Log.Error($"Could not create {nameof(UBPModLoaderLib)} class");
             return false;
         }
-        if (!Context.UnrealClasses.AddBlueprintMethod<UBPModLoaderLib>(UsingModActor))
-        {
-            Log.Error("Could not create UBPModLoaderLib::UsingModActor function");
-            return false;
-        }
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(UsingModActor)) return false;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogVerbose)) return false;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogDebug)) return false;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogInformation)) return false;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogWarning)) return false;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogError)) return false;
         Context.UnrealClasses.RegisterBlueprintMethods();
         return true;
     }
@@ -146,6 +166,21 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
         }
         modActor!.ModActorListener?.Invoke(ModActor.Ptr);
     }
+    
+    [UFunction(PropertyFunction.Static)]
+    private void LogVerbose(FString text) => Log.Verbose(text.ToString());
+    
+    [UFunction(PropertyFunction.Static)]
+    private void LogDebug(FString text) => Log.Debug(text.ToString());
+    
+    [UFunction(PropertyFunction.Static)]
+    private void LogInformation(FString text) => Log.Information(text.ToString());
+    
+    [UFunction(PropertyFunction.Static)]
+    private void LogWarning(FString text) => Log.Warning(text.ToString());
+    
+    [UFunction(PropertyFunction.Static)]
+    private void LogError(FString text) => Log.Error(text.ToString());
 
     public void AddModActorListener(string modId, Action<nint> function)
     {
