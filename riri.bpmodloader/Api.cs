@@ -1,5 +1,4 @@
 ﻿using System.Runtime.InteropServices;
-using Reloaded.Hooks.Definitions;
 using Reloaded.Mod.Interfaces;
 using riri.bpmodloader.Interfaces;
 using riri.modutils.StateManagement;
@@ -22,7 +21,7 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
         ReloadedToBPMods[reloadedId].Add(bpId);
     }
     
-    private Dictionary<string, ModActor> ModActors = [];
+    private Dictionary<string, ModActorBase> ModActors = [];
 
     public override void Load()
     {
@@ -58,19 +57,20 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
                 Log.Warning($"A mod with the name {modName} already exists");
                 continue;
             }
-            foreach (var candidate in Enum.GetValues<ModActorFilename>())
+            foreach (var fileName in Enum.GetValues<ModActorFilename>())
             {
-                if (!Path.Exists(Path.Join(modFolder, $"{candidate}.uasset"))) continue;
-                var newModActor = new ModActor(modName, candidate);
+                if (!Path.Exists(Path.Join(modFolder, $"{fileName}.uasset"))) continue;
+                var newModActor = new ModActor(modName, fileName);
                 ModActors.Add(modName, newModActor);
                 LinkBPModToReloadedMod(modConfig.ModId, modName);
                 Log.Information($"Added blueprint mod \"{modName}\"");
                 break;
             }
-        }
+        }   
     }
 
-    private bool bCreatedActors;
+    private bool bTryCreateLibrary;
+    private bool bCreateLibrarySuccess;
 
     private const string ModLoaderPath = "/Script/BPModLoader";
     
@@ -93,19 +93,21 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
         return true;
     }
 
-    public unsafe bool TryCreateBPModLoaderLibrary()
+    public unsafe void TryCreateBPModLoaderLibrary()
     {
+        if (bTryCreateLibrary) return;
+        bTryCreateLibrary = true;
         if (!Context.UnrealClasses.CreatePackage(ModLoaderPath, out _))
         {
             Log.Error($"Could not create package \"{ModLoaderPath}\"");
-            return false;
+            return;
         }
         if (
             !Context.UnrealClasses.GetClassInfoFromClass<UBlueprintFunctionLibrary>(out var blueprintLib) ||
             !Context.UnrealClasses.GetClassInfoFromClass<UObject>(out var uobj))
         {
             Log.Error($"Could not retrieve the super/within classes for {nameof(UBPModLoaderLib)}");
-            return false;
+            return;
         }
         if (!Context.UnrealClasses.CreateClass<UBPModLoaderLib>(
                 ModLoaderPath, 
@@ -115,41 +117,40 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
                 out _))
         {
             Log.Error($"Could not create {nameof(UBPModLoaderLib)} class");
-            return false;
+            return;
         }
-        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(UsingModActor)) return false;
-        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogVerbose)) return false;
-        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogDebug)) return false;
-        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogInformation)) return false;
-        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogWarning)) return false;
-        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogError)) return false;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(UsingModActor)) return;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogVerbose)) return;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogDebug)) return;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogInformation)) return;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogWarning)) return;
+        if (!TryCreateBlueprintMethod<UBPModLoaderLib>(LogError)) return;
         Context.UnrealClasses.RegisterBlueprintMethods();
-        return true;
+        bCreateLibrarySuccess = true;
     }
+
 
     public override void OnModLoaderInitialized()
     {
         base.OnModLoaderInitialized();
-        Context.UnrealState.OnGameEngineTick += (_, _, _) =>
+        Context.UnrealState.OnGameEngineTick += (_, _, _) => TryCreateBPModLoaderLibrary();
+        Context.UnrealState.OnPostLoadMap += (_, ctx) =>
         {
-            if (!Context.UnrealState.GetCurrentPlayWorld(out var currWorld)) return;
-            if (!bCreatedActors)
+            TryCreateBPModLoaderLibrary();
+            if (!bCreateLibrarySuccess) return;
+            var world = Context.UnrealFactory.CreateUEngine(ctx.GetWorld());
+            foreach (var modActor in ModActors.Values)
             {
-                bCreatedActors = true;
-                if (!TryCreateBPModLoaderLibrary()) return;
-                foreach (var modActor in ModActors.Values)
+                var modActorPath = modActor.GetObjectPath();
+                var modActorClass = Context.UnrealSpawning.LoadObject(modActorPath);
+                if (modActorClass == null)
                 {
-                    var modActorPath = modActor.GetObjectPath();
-                    var modActorClass = Context.UnrealSpawning.LoadObject(modActorPath);
-                    if (modActorClass == null)
-                    {
-                        Log.Error($"Could not load mod \"{modActor.ModId}\". Tried file path: \"{modActorPath}\"");
-                        continue;
-                    }
-                    var actor = Context.UnrealSpawning.SpawnActor(modActor.GetUObjectName(), 
-                        Context.UnrealFactory.CreateUClass(modActorClass.Ptr), currWorld!);
-                    Log.Information($"Created ModActor for {modActor.ModId} @ 0x{actor?.Ptr ?? nint.Zero:x}");
+                    Log.Error($"Could not load mod \"{modActor.ModId}\". Tried file path: \"{modActorPath}\"");
+                    continue;
                 }
+                var actor = Context.UnrealSpawning.SpawnActor(modActor.GetUObjectName(), 
+                    Context.UnrealFactory.CreateUClass(modActorClass.Ptr), world);
+                Log.Information($"Created ModActor for {modActor.ModId} @ 0x{actor?.Ptr ?? nint.Zero:x}");
             }
         };
     }
@@ -164,7 +165,7 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
             Log.Error($"No mod actor exists with the name \"{objName}\"");
             return;
         }
-        modActor!.ModActorListener?.Invoke(ModActor.Ptr);
+        modActor.ModActorListener?.Invoke(ModActor.Ptr);
     }
     
     [UFunction(PropertyFunction.Static)]
@@ -192,5 +193,12 @@ public class Api : ModuleBase<ModLoaderContext>, IBPModLoader
     {
         if (!ModActors.TryGetValue(modId, out var actor)) return;
         actor.ModActorListener -= function;
+    }
+
+    public void AddModActorWithCustomPath(string modId, string path, Action<nint>? function)
+    {
+        var newMod = new ModActorCustomPath(modId, path);
+        newMod.ModActorListener = function;
+        ModActors.Add(modId, newMod);
     }
 }
