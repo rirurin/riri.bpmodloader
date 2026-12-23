@@ -2,7 +2,7 @@
   "ModId": "riri.bpmodloader",
   "ModName": "Blueprint Mod Loader",
   "ModAuthor": "Rirurin",
-  "ModVersion": "0.1.0",
+  "ModVersion": "1.0.0",
   "ModDescription": "UE Toolkit based library for loading ModActor Blueprints",
   "ModDll": "riri.bpmodloader.dll",
   "ModIcon": "Preview.png",
